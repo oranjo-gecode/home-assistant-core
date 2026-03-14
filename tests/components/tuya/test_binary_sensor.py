@@ -86,6 +86,61 @@ async def test_selective_state_update(
 
 @pytest.mark.parametrize(
     "mock_device_code",
+    ["hps_2aaelwxk"],
+)
+@pytest.mark.parametrize(
+    ("updates", "expected_state", "last_reported"),
+    [
+        # Update without presence_state dpcode - state should not change,
+        # last_reported stays at available_reported
+        ({"illuminance_value": 100}, "off", "2024-01-01T00:00:20+00:00"),
+        # Update with presence_state "presence" - state turns on, last_reported advances
+        ({"presence_state": "presence"}, "on", "2024-01-01T00:01:00+00:00"),
+        # Update with "large_move" - also a presence value, state turns on
+        ({"presence_state": "large_move"}, "on", "2024-01-01T00:01:00+00:00"),
+    ],
+)
+@patch("homeassistant.components.tuya.PLATFORMS", [Platform.BINARY_SENSOR])
+@pytest.mark.freeze_time("2024-01-01")
+async def test_hps_selective_state_update(
+    hass: HomeAssistant,
+    mock_manager: Manager,
+    mock_config_entry: MockConfigEntry,
+    mock_device: CustomerDevice,
+    mock_listener: MockDeviceListener,
+    freezer: FrozenDateTimeFactory,
+    updates: dict[str, Any],
+    expected_state: str,
+    last_reported: str,
+) -> None:
+    """Test selective state update for Human Presence Sensor (HPS).
+
+    The occupancy binary sensor must only write HA state when presence_state
+    is included in the update payload (cloud-push MQTT message). Unrelated
+    property updates such as illuminance_value must not cause a state write,
+    which is verified via last_reported not advancing.
+
+    This behaviour is safety-critical for elder-care deployments: a false
+    "present" state caused by an unrelated DP update could suppress
+    inactivity alerts.
+    """
+    await initialize_entry(hass, mock_manager, mock_config_entry, mock_device)
+    await check_selective_state_update(
+        hass,
+        mock_device,
+        mock_listener,
+        freezer,
+        entity_id="binary_sensor.human_presence_office_occupancy",
+        dpcode="presence_state",
+        initial_state="off",
+        updates=updates,
+        expected_state=expected_state,
+        last_reported=last_reported,
+    )
+
+
+@pytest.mark.parametrize(
+    "mock_device_code",
     ["cs_zibqa9dutqyaxym2"],
 )
 @pytest.mark.parametrize(
