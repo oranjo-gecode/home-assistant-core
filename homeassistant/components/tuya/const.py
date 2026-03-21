@@ -541,6 +541,8 @@ class DeviceCategory(StrEnum):
     """Cooking thermometer (undocumented)"""
     TDQ = "tdq"
     """Dimmer (undocumented)"""
+    TXD = "txd"
+    """Smart light (undocumented)"""
     TYD = "tyd"
     """Outdoor flood light (undocumented)"""
     VOC = "voc"
