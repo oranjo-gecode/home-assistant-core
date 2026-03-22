@@ -1,0 +1,29 @@
+version: "3.8"
+
+# Local development compose file.
+# Uses a pre-built image from your worktree source instead of building at start-up.
+#
+# Build the image first:
+#   docker build --build-arg BUILD_FROM="ghcr.io/home-assistant/home-assistant:stable" \
+#     -t home-assistant-dev:local .
+#
+# Then run:
+#   docker compose -f docker-compose.dev.yml up
+#
+# Override the image name via env var:
+#   HA_DEV_IMAGE=home-assistant-dev:my-tag docker compose -f docker-compose.dev.yml up
+
+services:
+  homeassistant:
+    container_name: homeassistant-dev
+    image: ${HA_DEV_IMAGE:-home-assistant-dev:local}
+    volumes:
+      - ./config:/config
+      - /etc/localtime:/etc/localtime:ro
+      - /run/dbus:/run/dbus:ro
+    restart: unless-stopped
+    privileged: true
+    ports:
+      - "8123:8123"
+    environment:
+      TZ: America/Costa_Rica

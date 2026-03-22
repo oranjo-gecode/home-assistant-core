@@ -132,6 +132,46 @@ async def test_platform_setup_and_discovery(
                 {"code": "bright_value", "value": 255},
             ],
         ),
+        # txd — Steren SHOME-420: non-V2 DPCodes with 0-1000 ranges
+        (
+            "txd_6gzv6fjzfgfpzgft",
+            "light.recordatorio",
+            SERVICE_TURN_OFF,
+            {},
+            [{"code": "switch_led", "value": False}],
+        ),
+        (
+            "txd_6gzv6fjzfgfpzgft",
+            "light.recordatorio",
+            SERVICE_TURN_ON,
+            {ATTR_BRIGHTNESS: 255},
+            [
+                {"code": "switch_led", "value": True},
+                {"code": "bright_value", "value": 1000},
+            ],
+        ),
+        (
+            "txd_6gzv6fjzfgfpzgft",
+            "light.recordatorio",
+            SERVICE_TURN_ON,
+            {ATTR_COLOR_TEMP_KELVIN: 5000},
+            [
+                {"code": "switch_led", "value": True},
+                {"code": "work_mode", "value": "white"},
+                {"code": "temp_value", "value": 865},
+            ],
+        ),
+        (
+            "txd_6gzv6fjzfgfpzgft",
+            "light.recordatorio",
+            SERVICE_TURN_ON,
+            {ATTR_BRIGHTNESS: 255, ATTR_HS_COLOR: (10.1, 20.2)},
+            [
+                {"code": "switch_led", "value": True},
+                {"code": "work_mode", "value": "colour"},
+                {"code": "colour_data", "value": '{"h": 11, "s": 203, "v": 1000}'},
+            ],
+        ),
     ],
 )
 async def test_action(
