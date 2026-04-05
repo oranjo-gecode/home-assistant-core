@@ -1,0 +1,173 @@
+# Blueprint 1.3 — Monitor de Batería del Sensor de Seguridad
+#
+# Monitors the battery level of the Thailand vibration/fall sensor (SHOME-144).
+# Notifies the caregiver when the battery drops below a configurable low threshold,
+# and activates a yellow visual warning on the smart bulb when the battery reaches
+# a critical level. Fires at most once per day to avoid notification fatigue.
+#
+# Devices used (Week 1):
+#   - Thailand  Steren SHOME-144  →  sensor.thailand_bateria  (battery %, ONLINE)
+#   - Recordatorio  Steren SHOME-420  →  light.recordatorio  (RGBCT bulb, optional)
+#
+# Required helpers: none — once-per-day throttle is handled via this.attributes.last_triggered.
+#
+# Context: A dead safety sensor is worse than no sensor because it creates false
+# confidence. This automation ensures the caregiver replaces the battery before
+# the protection lapses — especially important in rural Costa Rica where a trip
+# to the nearest Steren retailer requires planning ahead.
+#
+# Deploy to:  config/blueprints/automation/eldercare/1_3_battery_monitor.yaml
+
+blueprint:
+  name: "Monitor de Batería del Sensor de Seguridad"
+  description: >
+    Monitorea el nivel de batería del sensor de vibración/caída (Steren SHOME-144).
+    Notifica al cuidador cuando la batería baja del umbral configurado, y activa
+    una advertencia visual amarilla en el foco inteligente al llegar a nivel crítico.
+    Se dispara como máximo una vez por día para evitar fatiga de notificaciones.
+  domain: automation
+  author: "Eldercare CR — Steren/Tuya"
+  input:
+    battery_sensor:
+      name: Sensor de batería
+      description: >
+        Sensor del nivel de batería a monitorear.
+        Ejemplo: sensor.thailand_bateria (Steren SHOME-144).
+      selector:
+        entity:
+          domain: sensor
+          device_class: battery
+
+    warning_light:
+      name: Luz de advertencia (opcional)
+      description: >
+        Foco inteligente para la advertencia visual en nivel crítico.
+        Ejemplo: light.recordatorio (Steren SHOME-420).
+        Dejar vacío si no se desea usar una luz.
+      default: ""
+      selector:
+        entity:
+          domain: light
+
+    low_threshold:
+      name: Umbral de batería baja (%)
+      description: >
+        Porcentaje por debajo del cual se notifica al cuidador.
+        Recomendado: 20% para tener margen de tiempo para el reemplazo.
+      default: 20
+      selector:
+        number:
+          min: 5
+          max: 50
+          step: 5
+          unit_of_measurement: "%"
+
+    critical_threshold:
+      name: Umbral de batería crítica (%)
+      description: >
+        Porcentaje por debajo del cual se activa la advertencia visual y
+        se envía una segunda notificación urgente.
+        Recomendado: 5%.
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 15
+          step: 1
+          unit_of_measurement: "%"
+
+    caregiver_notify:
+      name: Servicio de notificación del cuidador
+      description: >
+        Servicio de notificación para el cuidador.
+        Ejemplo: notify.mobile_app_telefono_cuidador
+      selector:
+        text:
+
+    sensor_friendly_name:
+      name: Nombre del sensor
+      description: >
+        Nombre descriptivo del sensor en los mensajes de notificación.
+        Ejemplo: sensor de vibración de mamá, sensor de caída.
+      default: "sensor de seguridad"
+      selector:
+        text:
+
+    elder_name:
+      name: Nombre del adulto mayor
+      description: Nombre usado en los mensajes de notificación.
+      default: "tu familiar"
+      selector:
+        text:
+
+variables:
+  battery: !input battery_sensor
+  notify_svc: !input caregiver_notify
+  sensor_label: !input sensor_friendly_name
+  elder: !input elder_name
+  critical_pct: !input critical_threshold
+  light_entity: !input warning_light
+  use_light: "{{ light_entity != '' }}"
+
+trigger:
+  - platform: numeric_state
+    entity_id: !input battery_sensor
+    below: !input low_threshold
+
+condition:
+  - alias: "Solo notificar una vez por día"
+    condition: template
+    value_template: >
+      {{ this.attributes.last_triggered is none or
+         as_local(this.attributes.last_triggered).date() < now().date() }}
+
+action:
+  - alias: "Notificación de batería baja al cuidador"
+    service: "{{ notify_svc }}"
+    data:
+      title: "🔋 Batería baja — {{ sensor_label }}"
+      message: >
+        La batería del {{ sensor_label }} de {{ elder }} está al
+        {{ states(battery) | float(0) | round(0) | int }}%.
+        Programa el reemplazo pronto para mantener la protección activa.
+        Sin batería, el sensor no puede detectar caídas ni movimiento.
+
+  - alias: "Si batería en nivel crítico — activar advertencia visual y urgente"
+    if:
+      - condition: template
+        value_template: "{{ states(battery) | float(100) < critical_pct }}"
+    then:
+      - alias: "Pulso amarillo en el foco (si está configurado)"
+        if:
+          - condition: template
+            value_template: "{{ use_light }}"
+        then:
+          - repeat:
+              count: 4
+              sequence:
+                - service: light.turn_on
+                  target:
+                    entity_id: !input warning_light
+                  data:
+                    hs_color: [55, 100]
+                    brightness: 180
+                - delay:
+                    seconds: 2
+                - service: light.turn_off
+                  target:
+                    entity_id: !input warning_light
+                - delay:
+                    seconds: 1
+
+      - alias: "Notificación urgente de batería crítica"
+        service: "{{ notify_svc }}"
+        data:
+          title: "🚨 BATERÍA CRÍTICA — {{ sensor_label }}"
+          message: >
+            ¡URGENTE! La batería del {{ sensor_label }} de {{ elder }} está al
+            {{ states(battery) | float(0) | round(0) | int }}%.
+            El sensor podría dejar de funcionar en cualquier momento.
+            Reemplazar la batería lo antes posible.
+
+mode: single
+max_exceeded: silent
