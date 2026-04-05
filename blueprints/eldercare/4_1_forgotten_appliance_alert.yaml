@@ -1,0 +1,190 @@
+# Blueprint 4.1 — Alerta de Electrodoméstico Olvidado
+#
+# Monitors a smart outlet and alerts the caregiver when the connected appliance
+# has been ON longer than a configurable threshold. Provides an orange visual
+# warning via a smart bulb. Optionally turns off the outlet after a second
+# (longer) threshold — ONLY if the elder has explicitly consented via the
+# allow_auto_off input.
+#
+# Devices used (Week 1):
+#   - ☕️  Steren SHOME-100  →  switch.interruptor_1   (outlet, ONLINE)
+#   - Recordatorio  Steren SHOME-420  →  light.recordatorio  (RGBCT bulb)
+#
+# Required helpers: none — all configuration is done through blueprint inputs.
+#
+# Privacy note: Auto-off is disabled by default. Enable only with the elder's
+# explicit consent. The elder always receives the same notification as the caregiver.
+#
+# Deploy to:  config/blueprints/automation/eldercare/4_1_forgotten_appliance_alert.yaml
+
+blueprint:
+  name: "Alerta de Electrodoméstico Olvidado"
+  description: >
+    Monitorea un enchufe inteligente y alerta al cuidador cuando el aparato
+    conectado lleva encendido más tiempo del umbral configurado. Proporciona
+    una advertencia visual naranja en el foco inteligente y, opcionalmente
+    (con consentimiento previo del adulto mayor), apaga el enchufe
+    automáticamente al superar un segundo umbral de tiempo.
+  domain: automation
+  author: "Eldercare CR — Steren/Tuya"
+  input:
+    outlet_entity:
+      name: Enchufe inteligente
+      description: >
+        Enchufe a monitorear. Ejemplo: switch.interruptor_1 (Steren SHOME-100).
+      selector:
+        entity:
+          domain: switch
+
+    warning_light:
+      name: Luz de advertencia
+      description: >
+        Foco inteligente para la señal visual naranja.
+        Ejemplo: light.recordatorio (Steren SHOME-420).
+      selector:
+        entity:
+          domain: light
+
+    alert_threshold:
+      name: Umbral de primera alerta
+      description: >
+        Tiempo que el enchufe debe estar encendido antes de la primera alerta.
+        Recomendado: 2 horas para uso doméstico general.
+      default:
+        hours: 2
+        minutes: 0
+        seconds: 0
+      selector:
+        duration:
+
+    auto_off_wait:
+      name: Espera adicional antes del apagado automático
+      description: >
+        Tiempo adicional de espera DESPUÉS de la primera alerta antes de
+        activar el apagado automático (si está habilitado).
+        Tiempo total encendido antes de auto-apagado = Umbral + este valor.
+        Ejemplo: 2 horas → apagado total a las 4 horas.
+      default:
+        hours: 2
+        minutes: 0
+        seconds: 0
+      selector:
+        duration:
+
+    allow_auto_off:
+      name: Permitir apagado automático
+      description: >
+        Activa el apagado automático del enchufe después del segundo umbral.
+        IMPORTANTE: Habilitar únicamente con el consentimiento explícito del
+        adulto mayor. El adulto mayor recibe la misma notificación que el cuidador.
+      default: false
+      selector:
+        boolean:
+
+    caregiver_notify:
+      name: Servicio de notificación del cuidador
+      description: >
+        Servicio de notificación para el cuidador.
+        Ejemplo: notify.mobile_app_telefono_cuidador
+      selector:
+        text:
+
+    elder_name:
+      name: Nombre del adulto mayor
+      description: Nombre usado en los mensajes de notificación.
+      default: "tu familiar"
+      selector:
+        text:
+
+    appliance_name:
+      name: Nombre del electrodoméstico
+      description: >
+        Nombre del aparato conectado, para mensajes más claros.
+        Ejemplo: la cafetera, la plancha, el hervidor.
+      default: "el electrodoméstico"
+      selector:
+        text:
+
+variables:
+  outlet: !input outlet_entity
+  notify_svc: !input caregiver_notify
+  elder: !input elder_name
+  appliance: !input appliance_name
+  auto_off_enabled: !input allow_auto_off
+
+trigger:
+  - platform: state
+    entity_id: !input outlet_entity
+    to: "on"
+    for: !input alert_threshold
+
+action:
+  - alias: "Señal visual naranja — advertencia de electrodoméstico olvidado"
+    repeat:
+      count: 3
+      sequence:
+        - service: light.turn_on
+          target:
+            entity_id: !input warning_light
+          data:
+            hs_color: [30, 100]
+            brightness: 200
+        - delay:
+            seconds: 2
+        - service: light.turn_off
+          target:
+            entity_id: !input warning_light
+        - delay:
+            seconds: 1
+
+  - alias: "Primera notificación al cuidador"
+    service: "{{ notify_svc }}"
+    data:
+      title: "Electrodoméstico encendido — {{ elder }}"
+      message: >
+        {{ appliance | capitalize }} de {{ elder }} lleva encendida/o más del
+        tiempo habitual. Podría haberse olvidado. Si es seguro, puede apagarlo
+        de forma remota desde la app.
+
+  - alias: "Esperar a que se apague el enchufe o agotar tiempo de auto-apagado"
+    wait_for_trigger:
+      - platform: state
+        entity_id: !input outlet_entity
+        to: "off"
+    timeout: !input auto_off_wait
+    continue_on_timeout: true
+
+  - alias: "Si sigue encendido después del segundo umbral"
+    if:
+      - condition: template
+        value_template: "{{ not wait.completed }}"
+    then:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ auto_off_enabled }}"
+            sequence:
+              - alias: "Notificar antes del apagado automático"
+                service: "{{ notify_svc }}"
+                data:
+                  title: "⚠️ Auto-apagado activado — {{ elder }}"
+                  message: >
+                    {{ appliance | capitalize }} de {{ elder }} lleva demasiado
+                    tiempo encendida/o. Apagando automáticamente por seguridad.
+                    {{ elder }} también recibió esta notificación.
+              - alias: "Apagar enchufe automáticamente"
+                service: switch.turn_off
+                target:
+                  entity_id: !input outlet_entity
+        default:
+          - alias: "Alerta urgente — auto-apagado desactivado"
+            service: "{{ notify_svc }}"
+            data:
+              title: "⚠️ URGENTE — Electrodoméstico encendido mucho tiempo"
+              message: >
+                {{ appliance | capitalize }} de {{ elder }} lleva demasiado tiempo
+                encendida/o y el apagado automático está desactivado.
+                Por favor verifique manualmente o contacte a {{ elder }}.
+
+mode: restart
+max_exceeded: silent

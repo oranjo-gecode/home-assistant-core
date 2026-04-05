@@ -455,9 +455,11 @@ log_date_format = "%Y-%m-%d %H:%M:%S"
 asyncio_debug = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+bdd_features_base_dir = "tests/eldercare/features"
 filterwarnings = [
   "error::sqlalchemy.exc.SAWarning",
-  "error:usefixtures\\(\\) in .* without arguments has no effect:UserWarning", # pytest
+  "error:usefixtures\\(\\) in .* without arguments has no effect:UserWarning",
+  "ignore:usefixtures\\(\\) in .* without arguments has no effect:pytest.PytestWarning",  # pytest-bdd @scenario decorator
 
   # -- HomeAssistant - aiohttp
   # Overwrite web.Application to pass a custom default argument to _make_request

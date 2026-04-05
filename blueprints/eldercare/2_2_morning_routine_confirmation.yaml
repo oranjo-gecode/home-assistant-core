@@ -1,0 +1,176 @@
+# Blueprint 2.2 — Confirmación de Rutina Matutina
+#
+# Monitors a smart outlet (e.g., coffee maker, kettle) as a passive proxy for
+# the elder's morning activity. If the outlet has not changed state since midnight
+# by the configured check time, it gently activates a reminder light and notifies
+# the caregiver with two configurable escalation tiers.
+#
+# Devices used (Week 1):
+#   - ☕️  Steren SHOME-100  →  switch.interruptor_1   (outlet, ONLINE)
+#   - Recordatorio  Steren SHOME-420  →  light.recordatorio  (RGBCT bulb)
+#
+# Required helpers: none — all configuration is done through blueprint inputs.
+#
+# Deploy to:  config/blueprints/automation/eldercare/2_2_morning_routine_confirmation.yaml
+
+blueprint:
+  name: "Confirmación de Rutina Matutina"
+  description: >
+    Monitorea un enchufe inteligente como indicador pasivo de actividad matutina
+    del adulto mayor (cafetera, hervidor, etc.). Si no detecta actividad desde
+    medianoche a la hora de revisión configurada, activa una luz suave de recordatorio
+    y notifica al cuidador con dos niveles de escalación.
+  domain: automation
+  author: "Eldercare CR — Steren/Tuya"
+  input:
+    outlet_entity:
+      name: Enchufe inteligente (proxy de actividad)
+      description: >
+        Enchufe que se usa como indicador de la rutina matutina.
+        Ejemplo: switch.interruptor_1 (cafetera, hervidor).
+      selector:
+        entity:
+          domain: switch
+
+    reminder_light:
+      name: Luz de recordatorio
+      description: >
+        Foco inteligente para la señal suave de buen día.
+        Ejemplo: light.recordatorio (Steren SHOME-420).
+      selector:
+        entity:
+          domain: light
+
+    morning_check_time:
+      name: Hora de revisión matutina
+      description: >
+        Hora a la que se verifica si el adulto mayor ya activó el enchufe.
+        Recomendado: 09:00. En fines de semana considere 10:30.
+      default: "09:00:00"
+      selector:
+        time:
+
+    first_wait_minutes:
+      name: Primera espera antes de notificar (minutos)
+      description: >
+        Minutos que se esperan después de la hora de revisión antes de
+        enviar la primera notificación al cuidador.
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 120
+          step: 5
+          unit_of_measurement: "min"
+
+    second_wait_minutes:
+      name: Segunda espera antes de escalar (minutos)
+      description: >
+        Minutos adicionales de espera después de la primera notificación
+        antes de enviar la alerta urgente.
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 120
+          step: 5
+          unit_of_measurement: "min"
+
+    caregiver_notify:
+      name: Servicio de notificación del cuidador
+      description: >
+        Servicio de notificación para el cuidador.
+        Ejemplo: notify.mobile_app_telefono_cuidador
+      selector:
+        text:
+
+    elder_name:
+      name: Nombre del adulto mayor
+      description: Nombre usado en los mensajes de notificación.
+      default: "tu familiar"
+      selector:
+        text:
+
+    appliance_name:
+      name: Nombre del electrodoméstico
+      description: >
+        Nombre del aparato conectado al enchufe, para mensajes más claros.
+        Ejemplo: la cafetera, el hervidor.
+      default: "el electrodoméstico"
+      selector:
+        text:
+
+variables:
+  outlet: !input outlet_entity
+  notify_svc: !input caregiver_notify
+  elder: !input elder_name
+  appliance: !input appliance_name
+
+trigger:
+  - platform: time
+    at: !input morning_check_time
+
+condition:
+  - alias: "El enchufe no ha cambiado de estado desde medianoche"
+    condition: template
+    value_template: >
+      {{ states[outlet].last_changed | as_local < today_at() }}
+
+action:
+  - alias: "Activar luz suave de buen día — blanco cálido"
+    service: light.turn_on
+    target:
+      entity_id: !input reminder_light
+    data:
+      color_temp_kelvin: 2500
+      brightness: 128
+
+  - alias: "Esperar actividad en el enchufe — primera ventana"
+    wait_for_trigger:
+      - platform: state
+        entity_id: !input outlet_entity
+    timeout:
+      minutes: !input first_wait_minutes
+    continue_on_timeout: true
+
+  - alias: "Si no hubo actividad — primera notificación al cuidador"
+    if:
+      - condition: template
+        value_template: "{{ not wait.completed }}"
+    then:
+      - service: "{{ notify_svc }}"
+        data:
+          title: "Revisión matutina — {{ elder }}"
+          message: >
+            A las {{ now().strftime('%H:%M') }}, {{ elder }} aún no ha activado
+            {{ appliance }}. Probablemente está descansando, pero vale la pena
+            verificar.
+
+      - alias: "Esperar actividad — segunda ventana"
+        wait_for_trigger:
+          - platform: state
+            entity_id: !input outlet_entity
+        timeout:
+          minutes: !input second_wait_minutes
+        continue_on_timeout: true
+
+      - alias: "Si sigue sin actividad — alerta urgente"
+        if:
+          - condition: template
+            value_template: "{{ not wait.completed }}"
+        then:
+          - service: "{{ notify_svc }}"
+            data:
+              title: "⚠️ ATENCIÓN — Sin actividad matutina"
+              message: >
+                Sin actividad detectada en casa de {{ elder }} desde el amanecer
+                ({{ now().strftime('%H:%M') }}). {{ appliance | capitalize }} no
+                ha sido usada/o. Por favor llame o visite de inmediato.
+
+  - alias: "Apagar luz de recordatorio al terminar la secuencia"
+    service: light.turn_off
+    target:
+      entity_id: !input reminder_light
+
+mode: single
+max_exceeded: silent
